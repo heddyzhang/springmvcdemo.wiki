@@ -1,3 +1,159 @@
+package jp.co.dnp.pssgw.payment.core.db.dao.common;
+
+import java.util.List;
+
+import jp.co.dnp.pssgw.payment.core.db.entity.common.AffCardSettingDetailEntity;
+import jp.co.dnp.pssgw.payment.gw.constants.enums.RemovedUid;
+
+import org.hibernate.Query;
+import org.hibernate.Session;
+
+/**
+ * <p>
+ * 提携カード設定詳細テーブル操作クラス.
+ * </p>
+ *
+ * @author cC15672
+ */
+public class AffCardSettingDetailDao extends BaseCommonDao<AffCardSettingDetailEntity> {
+
+    /**
+     * 店舗UIDからから提携カード設定詳細を取得するHQL.
+     */
+    private static final String FIND_AFF_CARD_SETTING_DETAIL_BY_SHOPUID_HQL =
+        " select acsd from AffCardSettingDetailEntity as acsd "
+        + " join acsd.affCardSettingEntity as acs"
+        + " on acs.removedUid = :removedUid"
+        + " join acs.storeEntity as s"
+        + " on s.storeUid = :storeUid"
+        + " join acs.affiliatedCardEntity as ac on ac.affiliatedCardUid = :affiliatedCardUid"
+        + " and ac.removedUid = :removedUid"
+        + " join acs.creditCardCoEntity as ccc"
+        + " on ccc.memberStoreCoCd = :memberStoreCoCd"
+        + " and ccc.removedUid = :removedUid"
+        + " where acsd.creditPaymentTypeUid = :creditPaymentTypeUid ";
+
+    /**
+     * 提携カードの問合せ（店舗UID、カード会社UID、提携カードUIDから取得）.
+     */
+    private static final String FIND_AFF_CARD_PAYMENT_HQL =
+        " select acsd from AffCardSettingDetailEntity as acsd "
+        + " join acsd.affCardSettingEntity as acs"
+        + " on acs.removedUid = :removedUid"
+        + " join acs.storeEntity as s"
+        + " on s.storeUid = :storeUid"
+        + " join acs.affiliatedCardEntity as ac on ac.affiliatedCardUid = :affiliatedCardUid"
+        + " and ac.removedUid = :removedUid"
+        + " join acs.creditCardCoEntity as ccc"
+        + " on ccc.creditCardCoUid = :creditCardCoUid"
+        + " and ccc.removedUid = :removedUid"
+        + " order by acsd.creditPaymentTypeUid asc";
+
+    /**
+     * 店舗UID,カード会社情報.カード会社UID,支払区分から提携カード設定詳細を取得するHQL.
+     */
+    private static final String FIND_AFF_CARD_SETTING_DETAIL_BY_SHOPUID_BY_KID_HQL =
+        " select acsd from AffCardSettingDetailEntity as acsd "
+        + " join acsd.affCardSettingEntity as acs"
+        + " on acs.removedUid = :removedUid"
+        + " join acs.storeEntity as store"
+        + " on store.storeUid = :storeUid"
+        + " where acs.creditCardCoEntity = :creditCardCoEntity"
+        + " and acsd.creditPaymentTypeUid = :creditPaymentTypeUid ";
+
+    /**
+     * <p>
+     * コンストラクタ。
+     * </p>
+     *
+     * @param commonSession 共通スキーマセッション
+     */
+    public AffCardSettingDetailDao(Session commonSession) {
+        super(commonSession);
+    }
+
+    /**
+     * <p>
+     * 店舗UIDと提携カードUIDから提携カード設定詳細を取得する.
+     * </p>
+     *
+     * @param storeUid 店舗UID
+     * @param affiliatedCardUid 提携カードUID
+     * @param memberStoreCoCd 加盟店契約会社コード
+     * @param creditPaymentTypeUid 支払区分UID
+     * @return 提携カード設定詳細
+     */
+    public AffCardSettingDetailEntity findAffCardSettingDetailByStoreId(long storeUid,
+        long affiliatedCardUid,
+        String memberStoreCoCd,
+        Integer creditPaymentTypeUid) {
+
+        Query q = getSession().createQuery(FIND_AFF_CARD_SETTING_DETAIL_BY_SHOPUID_HQL);
+        q.setLong("storeUid", storeUid);
+        q.setLong("affiliatedCardUid", affiliatedCardUid);
+        q.setString("memberStoreCoCd", memberStoreCoCd);
+        q.setInteger("creditPaymentTypeUid", creditPaymentTypeUid);
+        q.setLong("removedUid", RemovedUid.NOT_REMOVE.getUid());
+
+        AffCardSettingDetailEntity affCardSettingDetailEntity = (AffCardSettingDetailEntity) q.uniqueResult(); // HQLの場合
+
+        return affCardSettingDetailEntity;
+    }
+
+    /**
+     * <p>
+     * 提携カード情報の問合せ（店舗UID、カード会社UID、提携カードUIDから取得）.
+     * </p>
+     *
+     * @param storeUid 店舗UID
+     * @param creditCardCoUid カード会社UID
+     * @param affiliatedCardUid 提携カードUID
+     * @return 提携カード情報リスト
+     */
+    public List<AffCardSettingDetailEntity> findAffCardPayment(long storeUid,
+        long creditCardCoUid,
+        long affiliatedCardUid) {
+
+        Query q = getSession().createQuery(FIND_AFF_CARD_PAYMENT_HQL);
+        q.setLong("storeUid", storeUid);
+        q.setLong("affiliatedCardUid", affiliatedCardUid);
+        q.setLong("creditCardCoUid", creditCardCoUid);
+        q.setLong("removedUid", RemovedUid.NOT_REMOVE.getUid());
+
+        // 取得するデータ
+        @SuppressWarnings("unchecked")
+        List<AffCardSettingDetailEntity> result = (List<AffCardSettingDetailEntity>) q.list();
+        return result;
+    }
+
+    /**
+     * <p>
+     * 店舗UID,カード会社情報.カード会社UID,支払区分から提携カード設定詳細を取得する.
+     * </p>
+     *
+     * @param storeUid 店舗UID
+     * @param creditCardCoUid カード会社UID
+     * @param creditPaymentTypeUid 支払区分UID
+     * @return 提携カード設定詳細
+     */
+    public AffCardSettingDetailEntity findAffCardSettingDetailByStoreIdByKid(
+        long storeUid,
+        long creditCardCoUid,
+        Integer creditPaymentTypeUid) {
+
+        Query q = getSession().createQuery(FIND_AFF_CARD_SETTING_DETAIL_BY_SHOPUID_BY_KID_HQL);
+        q.setInteger("creditPaymentTypeUid", creditPaymentTypeUid);
+        q.setLong("removedUid", RemovedUid.NOT_REMOVE.getUid());
+        q.setLong("storeUid", storeUid);
+        q.setLong("creditCardCoEntity", creditCardCoUid);
+
+        AffCardSettingDetailEntity affCardSettingDetailEntity =
+            (AffCardSettingDetailEntity) q.uniqueResult(); // HQLの場合
+
+        return affCardSettingDetailEntity;
+    }
+}
+
 package jp.co.dnp.pssgw.payment.gw.service.paylogic.credit2;
 
 import java.math.BigInteger;
