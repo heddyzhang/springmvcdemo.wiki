@@ -1,3 +1,99 @@
+package jp.co.dnp.pssgw.payment.core.db.dao.common;
+
+import java.util.List;
+
+import org.hibernate.Query;
+import org.hibernate.Session;
+
+import jp.co.dnp.pssgw.payment.core.db.entity.common.AffCardSettingDetailEntity;
+import jp.co.dnp.pssgw.payment.core.db.entity.common.CreditPaymentTypeTimesEntity;
+import jp.co.dnp.pssgw.payment.core.db.entity.common.MemStoreContrDetailEntity;
+
+/**
+ * <p>
+ * 支払方法_分割回数操作クラス。
+ * </p>
+ *
+ * @author cC22273
+ */
+public class CreditPaymentTypeTimesDao extends BaseCommonDao<CreditPaymentTypeTimesEntity> {
+
+    /**
+     * 支払方法_分割情報を取得するHQL.
+     */
+    private static final String FIND_CREDIT_PAY_TYPE_INST_HQL =
+        " select cptt from CreditPaymentTypeTimesEntity as cptt"
+        + " join cptt.creditPaymentTypeInstallmentEntity as cpti";
+
+    /**
+     * （提携カード）支払方法_分割情報を取得するHQLのWHERE句.
+     */
+    private static final String JOIN_AFF_INFO_HQL =
+        " join cpti.affCardSettingEntity as acs"
+        + " on acs.affCardSettingUid = :affCardSettingUid";
+
+    /**
+     * （非提携カード）支払方法_分割情報を取得するHQLのWHERE句.
+     */
+    private static final String JOIN_NOT_AFF_INFO_HQL =
+        " join cpti.memberStoreContractEntity as msc"
+        + " on msc.memberStoreContractUid = :memberStoreContractUid";
+
+    /**
+     * 支払方法_分割情報を取得するHQLのORDER_BY句.
+     */
+    private static final String ORDER_BY_CREDIT_PAY_TYPE_INST_HQL =
+        "  order by cptt.paymentInstallmentTimes asc";
+
+    /**
+     * <p>
+     * コンストラクタ。
+     * </p>
+     *
+     * @param commonSession 共通スキーマセッション
+     */
+    public CreditPaymentTypeTimesDao(Session commonSession) {
+        super(commonSession);
+    }
+
+    /**
+     * <p>
+     * 支払方法_分割情報を取得する
+     *   ※  提携カード・非提携カードでHQLを切り替える.
+     * </p>
+     *
+     * @author cC22273
+     * @param settingUid 提携カード設定UID／加盟店契約UID
+     * @param affCardFlg 提携カードフラグ
+     * @return 支払方法_分割回数情報リスト
+     */
+    public List<CreditPaymentTypeTimesEntity> findCreditPaymentTypeInst(
+        long settingUid, boolean affCardFlg) {
+
+        Query q = null;
+
+        if (affCardFlg) {
+            // 提携カードの場合
+            String hql = FIND_CREDIT_PAY_TYPE_INST_HQL + JOIN_AFF_INFO_HQL + ORDER_BY_CREDIT_PAY_TYPE_INST_HQL;
+            q = getSession().createQuery(hql);
+            q.setLong("affCardSettingUid", settingUid);
+
+        } else {
+            // 非提携カードの場合
+            String hql = FIND_CREDIT_PAY_TYPE_INST_HQL + JOIN_NOT_AFF_INFO_HQL + ORDER_BY_CREDIT_PAY_TYPE_INST_HQL;
+            q = getSession().createQuery(hql);
+            q.setLong("memberStoreContractUid", settingUid);
+
+        }
+
+        // 取得するデータ
+        @SuppressWarnings("unchecked")
+        List<CreditPaymentTypeTimesEntity> result = (List<CreditPaymentTypeTimesEntity>) q.list();
+        return result;
+    }
+
+}
+
 package jp.co.dnp.pssgw.payment.gw.service.paylogic.credit2.impl;
 
 import java.util.LinkedHashMap;
