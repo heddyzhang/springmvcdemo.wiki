@@ -1,3 +1,1480 @@
+package jp.co.dnp.pssgw.payment.gw.service.paylogic.dealout2.impl;
+
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import jp.co.dnp.pssgw.payment.core.db.dao.common.CreditCardCompanyDao;
+import jp.co.dnp.pssgw.payment.core.db.dao.common.TerminalDao;
+import jp.co.dnp.pssgw.payment.core.db.dao.tenant.CommonResponseHistoryDao;
+import jp.co.dnp.pssgw.payment.core.db.dao.tenant.TerminalDailyDao;
+import jp.co.dnp.pssgw.payment.core.db.dao.tenant.TerminalDailyDetailCardDao;
+import jp.co.dnp.pssgw.payment.core.db.dao.tenant.TerminalDailyDetailDao;
+import jp.co.dnp.pssgw.payment.core.db.entity.common.ClientCompanyEntity;
+import jp.co.dnp.pssgw.payment.core.db.entity.common.CreditCardCoEntity;
+import jp.co.dnp.pssgw.payment.core.db.entity.common.TerminalEntity;
+import jp.co.dnp.pssgw.payment.core.db.entity.tenant.TerminalDailyDetailCardEntity;
+import jp.co.dnp.pssgw.payment.core.db.entity.tenant.TerminalDailyDetailEntity;
+import jp.co.dnp.pssgw.payment.core.db.entity.tenant.TerminalDailyEntity;
+import jp.co.dnp.pssgw.payment.core.db.session.DatabaseSession;
+import jp.co.dnp.pssgw.payment.core.util.DateUtility;
+import jp.co.dnp.pssgw.payment.core.util.formatter.TimestampFormatter;
+import jp.co.dnp.pssgw.payment.core.util.validator.TimestampValidator;
+import jp.co.dnp.pssgw.payment.gw.PaymentException;
+import jp.co.dnp.pssgw.payment.gw.PaymentRequest;
+import jp.co.dnp.pssgw.payment.gw.PaymentRequest.Keys;
+import jp.co.dnp.pssgw.payment.gw.PaymentResponse;
+import jp.co.dnp.pssgw.payment.gw.constants.PaymentErrorCode;
+import jp.co.dnp.pssgw.payment.gw.constants.PaymentValidators;
+import jp.co.dnp.pssgw.payment.gw.constants.enums.OperateType;
+import jp.co.dnp.pssgw.payment.gw.constants.enums.PaymentType;
+import jp.co.dnp.pssgw.payment.gw.constants.enums.PaymentWay;
+import jp.co.dnp.pssgw.payment.gw.constants.enums.TerminalDailyType;
+import jp.co.dnp.pssgw.payment.gw.logger.PaymentLogger;
+import jp.co.dnp.pssgw.payment.gw.service.paylogic.dealout2.PaymentLogicTerminalFunction;
+
+import org.apache.commons.collections.CollectionUtils;
+import org.apache.commons.collections.MapUtils;
+import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.StringUtils;
+import org.hibernate.HibernateException;
+
+/**<p>
+ * 集計-クレジット.
+ * </p>
+ *
+ * @author cC19360
+ */
+public class PaymentLogicCreditSummaryImpl extends PaymentLogicTerminalFunction {
+
+    /** 件数及び金額の初期値. */
+    private static final String INIT_VALUE = "0";
+
+    /** 結果コード正常. */
+    private static final String RESULT_CODE_SUCCESS = "00000000";
+
+    /** KID件数の最大桁数. */
+    private static final int KID_COUNT_MAX_LENGTH = 2;
+
+    /** 合計件数の最大桁数. */
+    private static final int COUNT_MAX_LENGTH = 4;
+
+    /** 合計金額の最大桁数. */
+    private static final int AMOUNT_MAX_LENGTH = 12;
+
+    /** 処理区分：日計. */
+    private static final String PROC_METHOD_SUMMARY = "2";
+
+    /** 集計取得時の対象となる操作種別（クレジット）. */
+    private static final Integer[] SUMMARY_LIST_CREDIT = {
+        // クレジット-売上
+        OperateType.CREDIT_CAPTURE.getUid(),
+        // クレジット_オーソリアドバイス (取引承認)
+        OperateType.CREDIT_AUTHORI_ADVICE_DEAL_APPROVE.getUid(),
+        // クレジット_承認後売上
+        OperateType.CREDIT_APPROVE_CAPTURE.getUid(),
+        // クレジット-売上取消
+        OperateType.CREDIT_CAPTURE_CANCEL.getUid(),
+        // クレジット_返品
+        OperateType.CREDIT_CAPTURE_RETURN.getUid()
+    };
+
+    /** 集計取得時の対象となる操作種別（銀聯）. */
+    private static final Integer[] SUMMARY_LIST_GINREN = {
+        // 銀聯-売上（ギャザリング）
+        OperateType.CREDIT_GATHERING.getUid(),
+        // クレジット_銀聯_取消（ギャザリング）
+        OperateType.CREDIT_GATHERING_CANCEL.getUid()
+    };
+
+    /** ロガー。 */
+    private PaymentLogger logger =
+        PaymentLogger.getLogger(PaymentLogicCreditSummaryImpl.class);
+
+    /** 端末エンティティ. */
+    private TerminalEntity terminalEntity = null;
+    /** 契約企業エンティティ. */
+    private ClientCompanyEntity clientCompanyEntity = null;
+
+    /** 日計終了日時. */
+    private String summaryEndDate = null;
+
+    /** 売上件数. */
+    private int saleCountCredit = Integer.parseInt(INIT_VALUE);
+    /** 売上金額. */
+    private BigDecimal saleAmountCredit = BigDecimal.ZERO;
+
+    /** トータル売上件数(クレジット). */
+    private int totalSaleCountCredit = Integer.parseInt(INIT_VALUE);
+    /**  トータル売上金額(クレジット). */
+    private BigDecimal totalSaleAmountCredit = BigDecimal.ZERO;
+    /**  トータル売上取消件数(クレジット). */
+    private int totalSaleCancelCountCredit = Integer.parseInt(INIT_VALUE);
+    /**  トータル売上取消金額(クレジット). */
+    private BigDecimal totalSaleCancelAmountCredit = BigDecimal.ZERO;
+    /**  トータル返品件数(クレジット). */
+    private int totalReturnCountCredit = Integer.parseInt(INIT_VALUE);
+    /**  トータル返品金額(クレジット). */
+    private BigDecimal totalReturnAmountCredit = BigDecimal.ZERO;
+    /**  トータル承認後売上件数(クレジット). */
+    private int totalVoiceSaleCountCredit = Integer.parseInt(INIT_VALUE);
+    /**  トータル承認後売上金額(クレジット). */
+    private BigDecimal totalVoiceSaleAmountCredit = BigDecimal.ZERO;
+    /**  トータル売上件数(銀聯). */
+    private int totalSaleCountGinren = Integer.parseInt(INIT_VALUE);
+    /**  トータル売上金額(銀聯). */
+    private BigDecimal totalSaleAmountGinren = BigDecimal.ZERO;
+    /**  トータル取消件数(銀聯). */
+    private int totalCancelCountGinren = Integer.parseInt(INIT_VALUE);
+    /**  トータル取消金額(銀聯). */
+    private BigDecimal totalCancelAmountGinren = BigDecimal.ZERO;
+
+    /**<p>コンストラクタ.</p>
+     *
+     * @param databaseSession データベースセッション
+     */
+    public PaymentLogicCreditSummaryImpl(DatabaseSession databaseSession) {
+        super(databaseSession);
+    }
+
+    @Override
+    protected PaymentResponse executeLogic(PaymentRequest paymentRequest,
+        PaymentResponse paymentResponse) throws PaymentException {
+
+        try {
+
+            // 入力チェック
+            String errorCd = validateParam(paymentRequest);
+            if (StringUtils.isNotEmpty(errorCd)) {
+                // 集計-クレジットの共通レスポンスを設定し、処理を終了
+                summaryPaymentResponse(paymentRequest, paymentResponse);
+                throw new PaymentException(errorCd);
+            }
+
+            // 取引外共通のレスポンスを設定
+            initPaymentResponse(paymentRequest, paymentResponse);
+            // 集計-クレジットの共通レスポンスを設定
+            summaryPaymentResponse(paymentRequest, paymentResponse);
+
+            // 日計終了日時の設定
+            String dailyToFinalDate = paymentRequest.getValue(Keys.DealOut.DAILY_ACCOUNT_FINAL_DATE);
+            if (StringUtils.isNotEmpty(dailyToFinalDate)) {
+                // [日計終了日時（To）]が設定されている場合、日計終了日を[日計終了日時（To）]とする。
+                setSummaryEndDate(dailyToFinalDate);
+            } else {
+                // [日計終了日時（To）]が設定されていない場合、GW受付日時を[日計終了日時（To）]とする。
+                setSummaryEndDate(paymentRequest.getValue(Keys.Secret.RECEPTION_DATE));
+            }
+
+            // 端末日計の登録時に使用する端末情報、及びテナントデータベース問合せ用の契約企業を取得
+            String terminalId = paymentRequest.getValue(PaymentRequest.Keys.DealOut.TERMINALID);
+            findTerminalByTerminalId(terminalId);
+
+            // 集計処理
+            return mainSummaryLogic(paymentRequest,
+                paymentRequest.getValue(Keys.DealOut.DAILY_ACCOUNT_START_DATE), getSummaryEndDate(), paymentResponse);
+
+        } catch (PaymentException e) {
+            throw e;
+        } catch (HibernateException e) {
+            throw new PaymentException(PaymentErrorCode.DealOut.ERR_DAILY_TOTAL_DB_ERROR, e);
+        }
+
+    }
+
+    /**<p>
+     * 集計のメイン処理。
+     * </p>
+     *
+     * @param terminalId 端末識別番号（TID）
+     * @param summaryStartDate 日計開始日時
+     * @param summaryEndDate 日計終了日時
+     * @param procMethod 処理方法
+     * @param paymentResponse 決裁共通レスポンス
+     * @throws PaymentException 決済サービス例外
+     */
+    private PaymentResponse mainSummaryLogic(PaymentRequest paymentRequest,
+        String summaryStartDate, String summaryEndDate, PaymentResponse paymentResponse)
+        throws PaymentException {
+
+        // テナントデータベースのセッション取得
+        setClientCompanyUid(getClientCompanyEntity().getClientCompanyUid());
+        getTenantSession();
+
+        // 集計結果マップ
+        Map<String, List<SummaryDateDto>> summaryResult = new HashMap<>();
+
+        // 取引データの問合せ
+        // クレジット
+        List<SummaryDateDto> resultCredit =
+            findSummaryData(paymentRequest.getValue(PaymentRequest.Keys.DealOut.TERMINALID),
+            summaryStartDate, summaryEndDate, SUMMARY_LIST_CREDIT, PaymentWay.CREDIT.getUid());
+
+        if (CollectionUtils.isEmpty(resultCredit)) {
+            // 問合せ結果0件
+            paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_KID_COUNT, INIT_VALUE);
+        } else {
+            // 問合せ結果1件以上
+            // 集計結果のチェック及びマージ
+            checkAndMergeSummaryDate(resultCredit);
+            // クレジットの集計結果をMapにセット
+            summaryResult.put(PaymentWay.CREDIT.getCode(), resultCredit);
+        }
+
+        // 銀聯
+        List<SummaryDateDto> resultGinren =
+            findSummaryData(paymentRequest.getValue(PaymentRequest.Keys.DealOut.TERMINALID),
+            summaryStartDate, summaryEndDate, SUMMARY_LIST_GINREN, PaymentWay.GINREN.getUid());
+
+        if (CollectionUtils.isEmpty(resultGinren)) {
+            // 問合せ結果0件
+            paymentResponse.putValue(PaymentResponse.Keys.DealOut2.GINREN_KID_COUNT, INIT_VALUE);
+        } else {
+            // 問合せ結果1件以上
+            // 集計結果のチェック及びマージ
+            checkAndMergeSummaryDate(resultGinren);
+            // 銀聯の集計結果をMapにセット
+            summaryResult.put(PaymentWay.GINREN.getCode(), resultGinren);
+        }
+
+        // 取引データの決済共通レスポンスを生成
+        createPaymentResponse(summaryResult, paymentResponse);
+
+        // 処理方法の判定
+        if (StringUtils.equals(paymentRequest.getValue(PaymentRequest.Keys.DealOut.PROC_METHOD), PROC_METHOD_SUMMARY)) {
+            // 日計の場合DNPSセンター集計結果を返却し、DBにも格納する（日計）
+            // 集計結果の挿入
+            insertSummaryResult(paymentRequest, paymentResponse, summaryResult);
+        } else {
+            // 中間計の場合、結果コード「正常」を設定
+            paymentResponse.putValue(PaymentResponse.Keys.DealOut2.IDENTIFICATIONCODE, RESULT_CODE_SUCCESS);
+        }
+        // DNPSセンター集計結果を返却
+        return paymentResponse;
+    }
+
+    /**<p>
+     * 決済共通レスポンスの生成。
+     * </p>
+     *
+     * @param paymentRequest 決済共通リクエスト
+     * @param paymentResponse 決済共通レスポンス
+     */
+    private void summaryPaymentResponse(PaymentRequest paymentRequest,
+        PaymentResponse paymentResponse) {
+        // 日計開始日時
+        // 入力チェック時に日計開始日時がnullの場合を考慮し、StringUtils.defaultStringを使用
+        paymentResponse.putValue(PaymentResponse.Keys.DealOut2.DAILY_ACCOUNT_START_DATE,
+            StringUtils.defaultString(paymentRequest.getValue(PaymentRequest.Keys.DealOut.DAILY_ACCOUNT_START_DATE)));
+        // 日計終了日時
+        if (StringUtils.isNotEmpty(paymentRequest.getValue(PaymentRequest.Keys.DealOut.DAILY_ACCOUNT_FINAL_DATE))) {
+            // リクエストが存在する場合、リクエストの日計終了日時
+            paymentResponse.putValue(PaymentResponse.Keys.DealOut2.DAILY_ACCOUNT_FINAL_DATE,
+                paymentRequest.getValue(PaymentRequest.Keys.DealOut.DAILY_ACCOUNT_FINAL_DATE));
+        } else {
+            // リクエストが存在しない場合、GW受付日時
+            paymentResponse.putValue(PaymentResponse.Keys.DealOut2.DAILY_ACCOUNT_FINAL_DATE,
+                paymentRequest.getValue(Keys.Secret.RECEPTION_DATE));
+        }
+        // クレジットKID件数
+        paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_KID_COUNT, INIT_VALUE);
+        // 銀聯KID件数
+        paymentResponse.putValue(PaymentResponse.Keys.DealOut2.GINREN_KID_COUNT, INIT_VALUE);
+
+    }
+
+    /**
+     * <p>
+     * 取引データの問い合わせ。
+     * </p>
+     *
+     * @param summaryStartDate 日計開始日時
+     * @param summaryEndDate 日計終了日時
+     * @param operateTypeList 集計対象の操作種別リスト
+     * @throws PaymentException 決済サービス例外
+     *
+     */
+    private List<SummaryDateDto> findSummaryData(String terminalId, String summaryStartDate,
+        String summaryEndDate, Integer[] operateTypeList, int paymentWay) throws PaymentException {
+
+        CommonResponseHistoryDao dao = new CommonResponseHistoryDao(getCommonSession());
+        List<SummaryDateDto> resultList = null;
+
+        logger.info("集計-クレジット：集計データの取得開始: terminalId=" + terminalId
+            + ", summaryStartDate=" + summaryStartDate + ", summaryEndDate=" + summaryEndDate);
+
+        resultList = dao.findSummaryData(terminalId,
+            summaryStartDate, summaryEndDate, operateTypeList, paymentWay);
+
+        logger.info("集計-クレジット：集計データの取得終了");
+
+        return resultList;
+    }
+
+    /**<p>
+     * 集計データのチェック及びマージ。
+     * </p>
+     *
+     * @param resultList クレジット集計結果
+     * @throws PaymentException 決済サービス例外
+     */
+    private void checkAndMergeSummaryDate(List<SummaryDateDto> resultList)
+        throws PaymentException {
+
+        // KID件数カウント用リスト
+        List<Integer> kidList = new ArrayList<>();
+        // 集計データの合算
+        for (SummaryDateDto dto : resultList) {
+
+            // 操作種別
+            int operateTypeUid = dto.getOperatetypeuid();
+            // 合計件数
+            BigInteger checkCount = dto.getCount();
+            // 確定取引金額合計
+            BigDecimal fixedAmount = dto.getSumfixeddealamount();
+            // 元取引金額合計
+            BigDecimal originalAmount = dto.getSumoriginaldealamount();
+
+            // 件数のオーバーフローチェック
+            checkOverflow(String.valueOf(checkCount), COUNT_MAX_LENGTH);
+            // エラーが発生しない場合、intに変換（MAXで9999の為、int変換しても問題無し）
+            int count = checkCount.intValue();
+
+            // 確定取引金額合計のオーバーフローチェック（値がある場合のみ）
+            if (fixedAmount != null) {
+                checkOverflow(String.valueOf(fixedAmount), AMOUNT_MAX_LENGTH);
+            }
+
+            // 元取引金額合計のオーバーフローチェック（値がある場合のみ）
+            if (originalAmount != null) {
+                checkOverflow(String.valueOf(originalAmount), AMOUNT_MAX_LENGTH);
+            }
+
+            // 操作種別ごとにそれぞれの件数と金額を加算
+            if (OperateType.CREDIT_CAPTURE.getUid() == operateTypeUid
+                || OperateType.CREDIT_AUTHORI_ADVICE_DEAL_APPROVE.getUid() == operateTypeUid) {
+                // オーソリ売上 or オーソリアドバイス (取引承認)の場合
+
+                // 売上件数に加算
+                setSaleCountCredit(getSaleCountCredit() + count);
+                // 売上金額に加算
+                setSaleAmountCredit(getSaleAmountCredit().add(fixedAmount));
+
+                // トータル件数に加算
+                setTotalSaleCountCredit(getTotalSaleCountCredit() + count);
+                // トータル金額に加算
+                setTotalSaleAmountCredit(getTotalSaleAmountCredit().add(fixedAmount));
+
+            } else if (OperateType.CREDIT_CAPTURE_CANCEL.getUid() == operateTypeUid) {
+                // 売上取消 の場合
+
+                // トータル件数に加算
+                setTotalSaleCancelCountCredit(getTotalSaleCancelCountCredit() + count);
+                // トータル金額に加算
+                setTotalSaleCancelAmountCredit(getTotalSaleCancelAmountCredit().add(originalAmount));
+
+            } else if (OperateType.CREDIT_CAPTURE_RETURN.getUid() == operateTypeUid) {
+                // 返品 の場合
+
+                // トータル件数に加算
+                setTotalReturnCountCredit(getTotalReturnCountCredit() + count);
+                // トータル金額に加算
+                setTotalReturnAmountCredit(getTotalReturnAmountCredit().add(originalAmount));
+
+            } else if (OperateType.CREDIT_APPROVE_CAPTURE.getUid() == operateTypeUid) {
+                // 承認後売上 の場合
+
+                // トータル件数に加算
+                setTotalVoiceSaleCountCredit(getTotalVoiceSaleCountCredit() + count);
+                // トータル金額に加算
+                setTotalVoiceSaleAmountCredit(getTotalVoiceSaleAmountCredit().add(fixedAmount));
+
+            } else if (OperateType.CREDIT_GATHERING.getUid() == operateTypeUid) {
+                // 売上（ギャザリング）の場合
+
+                // トータル件数に加算
+                setTotalSaleCountGinren(getTotalSaleCountGinren() + count);
+                // トータル金額に加算
+                setTotalSaleAmountGinren(getTotalSaleAmountGinren().add(fixedAmount));
+
+            } else if (OperateType.CREDIT_GATHERING_CANCEL.getUid() == operateTypeUid) {
+                // 取消（ギャザリング）の場合
+
+                // トータル件数に加算
+                setTotalCancelCountGinren(getTotalCancelCountGinren() + count);
+                // トータル金額に加算
+                setTotalCancelAmountGinren(getTotalCancelAmountGinren().add(originalAmount));
+
+            }
+            // KIDをリストに追加
+            kidList.add(dto.getKid());
+        }
+
+        // KIDの重複を削除
+        Set<Integer> kid = new HashSet<>(kidList);
+
+        // KID件数のオーバーフローチェック
+        checkOverflow(String.valueOf(kid.size()), KID_COUNT_MAX_LENGTH);
+
+        // 合算した集計データのオーバーフローチェック
+        // 売上件数
+        checkOverflow(String.valueOf(getSaleCountCredit()), COUNT_MAX_LENGTH);
+        // 売上金額
+        checkOverflow(String.valueOf(getSaleAmountCredit()), AMOUNT_MAX_LENGTH);
+
+        // トータル件数
+        checkOverflow(String.valueOf(getTotalSaleCountCredit()), COUNT_MAX_LENGTH);
+        checkOverflow(String.valueOf(getTotalSaleCancelCountCredit()), COUNT_MAX_LENGTH);
+        checkOverflow(String.valueOf(getTotalReturnCountCredit()), COUNT_MAX_LENGTH);
+        checkOverflow(String.valueOf(getTotalVoiceSaleCountCredit()), COUNT_MAX_LENGTH);
+        checkOverflow(String.valueOf(getTotalSaleCountGinren()), COUNT_MAX_LENGTH);
+        checkOverflow(String.valueOf(getTotalCancelCountGinren()), COUNT_MAX_LENGTH);
+
+        // トータル金額
+        checkOverflow(String.valueOf(getTotalSaleAmountCredit()), AMOUNT_MAX_LENGTH);
+        checkOverflow(String.valueOf(getTotalSaleCancelAmountCredit()), AMOUNT_MAX_LENGTH);
+        checkOverflow(String.valueOf(getTotalReturnAmountCredit()), AMOUNT_MAX_LENGTH);
+        checkOverflow(String.valueOf(getTotalVoiceSaleAmountCredit()), AMOUNT_MAX_LENGTH);
+        checkOverflow(String.valueOf(getTotalSaleAmountGinren()), AMOUNT_MAX_LENGTH);
+        checkOverflow(String.valueOf(getTotalCancelAmountGinren()), AMOUNT_MAX_LENGTH);
+
+    }
+
+    /**<p>
+     * 桁数のオーバーフローチェック。
+     * </p>
+     *
+     * @param value 文字列
+     * @param maxLength 最大桁数
+     * @throws PaymentException 決済サービス例外
+     */
+    private void checkOverflow(String value, int maxLength) throws PaymentException {
+        // 最大値を超過している場合、システムエラー
+        if (maxLength < value.length()) {
+            throw new PaymentException(PaymentErrorCode.Socket.SYSTEM_ERROR);
+        }
+    }
+
+    /**<p>
+     * 取引データの決済共通レスポンスを生成。
+     * </p>
+     *
+     * @param summaryResult 集計結果
+     * @param paymentResponse 決済共通レスポンス
+     */
+    private void createPaymentResponse(Map<String, List<SummaryDateDto>> summaryResult,
+        PaymentResponse paymentResponse) {
+        // クレジット
+        List<SummaryDateDto> credit = summaryResult.get(PaymentWay.CREDIT.getCode());
+        // 銀聯
+        List<SummaryDateDto> ginren = summaryResult.get(PaymentWay.GINREN.getCode());
+
+        if (CollectionUtils.isNotEmpty(credit)) {
+            // クレジット
+            createPaymentResponseCredit(credit, paymentResponse);
+        }
+
+        if (CollectionUtils.isNotEmpty(ginren)) {
+            // 銀聯
+            createPaymentResponseGinren(ginren, paymentResponse);
+        }
+    }
+
+
+    /**<p>
+     * 集計データの決済共通レスポンス生成（クレジット）。
+     * </p>
+     *
+     * @param resultList クレジット集計結果
+     * @param paymentResponse 決済共通レスポンス
+     */
+    private void createPaymentResponseCredit(List<SummaryDateDto> resultList, PaymentResponse paymentResponse) {
+        // キー名インクリメント用
+        int keyNumber = 0;
+
+        // KID用のリスト
+        List<String> kidList = new ArrayList<>();
+        for (SummaryDateDto dto : resultList) {
+
+            // クレジットの情報を取得
+            // 操作種別
+            int operateTypeUid = dto.getOperatetypeuid();
+            // KID
+            String kid = String.valueOf(dto.getKid());
+            // 合計件数
+            // checkAndMergeSummaryDate()で最大値チェックを行ってるためBigInteger→int変換は問題ない
+            int count = dto.getCount().intValue();
+            // 確定取引金額合計
+            BigDecimal fixedAmount = dto.getSumfixeddealamount();
+            // 元取引金額合計
+            BigDecimal originalAmount = dto.getSumoriginaldealamount();
+
+            if (!kidList.contains(kid)) {
+                // リストにKIDが存在しない場合、キーをインクリメントし、
+                // KID,被仕向会社コード,レシート印字用カード会社名,件数・金額の初期値をセットする。
+
+                keyNumber++;
+
+                // KID
+                paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_KID_PREFIX, keyNumber, kid);
+                // 被仕向会社コード
+                paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_INDCCOMP_CODE_PREFIX, keyNumber,
+                    dto.getMemberstorecocd());
+                // レシート印字用カード会社名
+                paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_RECEIPT_COMPANY_NAME_PREFIX,
+                    keyNumber, dto.getReceiptcreditcardconame());
+
+                // 件数及び金額の初期値を設定
+                setDefaultParamCredit(paymentResponse, keyNumber);
+
+                // KDIをリストにセット
+                kidList.add(kid);
+
+            }
+
+            if (OperateType.CREDIT_CAPTURE.getUid() == operateTypeUid
+                || OperateType.CREDIT_AUTHORI_ADVICE_DEAL_APPROVE.getUid() == operateTypeUid) {
+                // オーソリ売上 or オーソリアドバイス (取引承認)の場合
+
+                // 売上件数をレスポンスにセット
+                // オーソリ売上、オーソリアドバイス (取引承認)の件数を加算してセットする
+                int sumCount = count;
+                if (paymentResponse.containsKey(PaymentResponse.Keys.DealOut2.CREDIT_SALES_COUNT_PREFIX, keyNumber)) {
+                    // 値を取得し、加算する
+                    String value = paymentResponse.getValue(
+                        PaymentResponse.Keys.DealOut2.CREDIT_SALES_COUNT_PREFIX, keyNumber);
+                    int addCount = Integer.parseInt(value);
+                    sumCount = count + addCount;
+                }
+                paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_SALES_COUNT_PREFIX, keyNumber,
+                    String.valueOf(sumCount));
+                // 売上金額をレスポンスにセット
+                // オーソリ売上、オーソリアドバイス (取引承認)の金額を加算してセットする
+                BigDecimal sumAmount = fixedAmount;
+                if (paymentResponse.containsKey(PaymentResponse.Keys.DealOut2.CREDIT_SALES_AMOUNT_PREFIX, keyNumber)) {
+                    // 値を取得し、加算する
+                    String value = paymentResponse.getValue(
+                        PaymentResponse.Keys.DealOut2.CREDIT_SALES_AMOUNT_PREFIX, keyNumber);
+                    BigDecimal addAmount = new BigDecimal(value);
+                    sumAmount = fixedAmount.add(addAmount);
+                }
+                paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_SALES_AMOUNT_PREFIX, keyNumber,
+                    String.valueOf(sumAmount));
+
+            } else if (OperateType.CREDIT_CAPTURE_CANCEL.getUid() == operateTypeUid) {
+                // 売上取消 の場合
+
+                // 売上取消件数をレスポンスにセット
+                paymentResponse.putValue(
+                    PaymentResponse.Keys.DealOut2.CREDIT_CANCEL_COUNT_PREFIX, keyNumber,
+                    String.valueOf(count));
+                // 売上取消金額をレスポンスにセット
+                paymentResponse.putValue(
+                    PaymentResponse.Keys.DealOut2.CREDIT_CANCEL_AMOUNT_PREFIX, keyNumber,
+                    String.valueOf(originalAmount));
+            } else if (OperateType.CREDIT_CAPTURE_RETURN.getUid() == operateTypeUid) {
+                // 返品 の場合
+
+                // 返品件数をレスポンスにセット
+                paymentResponse.putValue(
+                    PaymentResponse.Keys.DealOut2.CREDIT_RETURN_COUNT_PREFIX, keyNumber,
+                    String.valueOf(count));
+                // 返品金額をレスポンスにセット
+                paymentResponse.putValue(
+                    PaymentResponse.Keys.DealOut2.CREDIT_RETURN_AMOUNT_PREFIX, keyNumber,
+                    String.valueOf(originalAmount));
+            } else if (OperateType.CREDIT_APPROVE_CAPTURE.getUid() == operateTypeUid) {
+                // 承認後売上 の場合
+                // 承認後売上件数をレスポンスにセット
+                paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_VOICE_SALES_COUNT_PREFIX,
+                    keyNumber, String.valueOf(count));
+                // 承認後売上金額をレスポンスにセット
+                paymentResponse.putValue(
+                    PaymentResponse.Keys.DealOut2.CREDIT_VOICE_SALES_AMOUNT_PREFIX, keyNumber,
+                    String.valueOf(fixedAmount));
+            }
+
+        }
+
+        // クレジットKID件数
+        paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_KID_COUNT,
+            Integer.toString(kidList.size()));
+
+        // トータル件数及び金額をレスポンスに設定
+        // トータル売上件数
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_TOTAL_SALES_COUNT,
+            String.valueOf(getTotalSaleCountCredit()));
+        // トータル売上金額
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_TOTAL_SALES_AMOUNT,
+            String.valueOf(getTotalSaleAmountCredit()));
+        // トータル取消件数
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_TOTAL_CANCEL_COUNT,
+            String.valueOf(getTotalSaleCancelCountCredit()));
+        // トータル取消金額
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_TOTAL_CANCEL_AMOUNT,
+            String.valueOf(getTotalSaleCancelAmountCredit()));
+        // トータル返品件数
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_TOTAL_RETURN_COUNT,
+            String.valueOf(totalReturnCountCredit));
+        // トータル返品金額
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_TOTAL_RETURN_AMOUNT,
+            String.valueOf(getTotalReturnAmountCredit()));
+        // トータル承認後売上件数
+        paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_TOTAL_VOICE_SALES_COUNT,
+            String.valueOf(getTotalVoiceSaleCountCredit()));
+        // トータル承認後売上金額
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_TOTAL_VOICE_SALES_AMOUNT,
+            String.valueOf(getTotalVoiceSaleAmountCredit()));
+
+    }
+
+    /**<p>
+     * レスポンスの初期値を設定する（クレジット）。
+     * </p>
+     *
+     * @param paymentResponse 決済共通レスポンス
+     * @param keyNumber インクリメント数
+     */
+    private void setDefaultParamCredit(PaymentResponse paymentResponse, int keyNumber) {
+        // 売上件数：0件
+        paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_SALES_COUNT_PREFIX, keyNumber,
+            INIT_VALUE);
+        // 売上金額：0円
+        paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_SALES_AMOUNT_PREFIX, keyNumber,
+            INIT_VALUE);
+        // 売上取消件数：0件
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_CANCEL_COUNT_PREFIX, keyNumber, INIT_VALUE);
+        // 売上取消金額：0円
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_CANCEL_AMOUNT_PREFIX, keyNumber, INIT_VALUE);
+        // 返品件数：0件
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_RETURN_COUNT_PREFIX, keyNumber, INIT_VALUE);
+        // 返品金額：0円
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_RETURN_AMOUNT_PREFIX, keyNumber, INIT_VALUE);
+        // 承認後売上件数：0件
+        paymentResponse.putValue(PaymentResponse.Keys.DealOut2.CREDIT_VOICE_SALES_COUNT_PREFIX,
+            keyNumber, INIT_VALUE);
+        // 承認後売上金額：0円
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.CREDIT_VOICE_SALES_AMOUNT_PREFIX, keyNumber,
+            INIT_VALUE);
+    }
+
+    /**<p>
+     * 集計データの決済共通レスポンス生成（銀聯）。
+     * </p>
+     *
+     * @param resultList 銀聯集計結果
+     * @param paymentResponse 決済共通レスポンス
+     */
+    private void createPaymentResponseGinren(List<SummaryDateDto> resultList, PaymentResponse paymentResponse) {
+        // キー名インクリメント用
+        int keyNumber = 0;
+
+        // KID用のリスト
+        List<String> kidList = new ArrayList<>();
+        for (SummaryDateDto dto : resultList) {
+
+            // 銀聯の情報を取得
+            // 操作種別
+            int operateTypeUid = dto.getOperatetypeuid();
+            // KID
+            String kid = String.valueOf(dto.getKid());
+            // 合計件数
+            // checkAndMergeSummaryDate()で最大値チェックを行ってるためBigInteger→int変換は問題ない
+            int count = dto.getCount().intValue();
+            // 確定取引金額合計
+            BigDecimal fixedAmount = dto.getSumfixeddealamount();
+            // 元取引金額合計
+            BigDecimal originalAmount = dto.getSumoriginaldealamount();
+
+            if (!kidList.contains(kid)) {
+                // マップにKIDが存在しない場合、キーをインクリメントし、
+                // KID,被仕向会社コード,レシート印字用カード会社名,件数・金額の初期値をセットする。
+
+                keyNumber++;
+                // KID
+                paymentResponse.putValue(PaymentResponse.Keys.DealOut2.GINREN_KID_PREFIX, keyNumber, kid);
+                // 被仕向会社コード
+                paymentResponse.putValue(PaymentResponse.Keys.DealOut2.GINREN_INDCCOMP_CODE_PREFIX, keyNumber,
+                    dto.getMemberstorecocd());
+                // レシート印字用カード会社名
+                paymentResponse.putValue(PaymentResponse.Keys.DealOut2.GINREN_RECEIPT_COMPANY_NAME_PREFIX,
+                    keyNumber, dto.getReceiptcreditcardconame());
+
+                // 件数及び金額の初期値を設定
+                setDefaultParamGinren(paymentResponse, keyNumber);
+
+                // KIDをマップにセット
+                kidList.add(kid);
+            }
+
+            // 操作種別ごとにそれぞれの件数と金額を加算
+            if (OperateType.CREDIT_GATHERING.getUid() == operateTypeUid) {
+                // 売上（ギャザリング）の場合
+
+                // 売上（ギャザリング）件数をレスポンスにセット
+                paymentResponse.putValue(
+                    PaymentResponse.Keys.DealOut2.GINREN_SALES_COUNT_PREFIX, keyNumber,
+                    String.valueOf(count));
+                // 売上（ギャザリング）金額をレスポンスにセット
+                paymentResponse.putValue(
+                    PaymentResponse.Keys.DealOut2.GINREN_SALES_AMOUNT_PREFIX, keyNumber,
+                    String.valueOf(fixedAmount));
+            } else if (OperateType.CREDIT_GATHERING_CANCEL.getUid() == operateTypeUid) {
+                // 取消（ギャザリング）の場合
+
+                // 取消（ギャザリング）件数をレスポンスにセット
+                paymentResponse.putValue(
+                    PaymentResponse.Keys.DealOut2.GINREN_CANCEL_COUNT_PREFIX, keyNumber,
+                    String.valueOf(count));
+                // 取消（ギャザリング）金額をレスポンスにセット
+                paymentResponse.putValue(
+                    PaymentResponse.Keys.DealOut2.GINREN_CANCEL_AMOUNT_PREFIX, keyNumber,
+                    String.valueOf(originalAmount));
+            }
+
+        }
+        // 銀聯KID件数
+        paymentResponse.putValue(PaymentResponse.Keys.DealOut2.GINREN_KID_COUNT,
+            Integer.toString(kidList.size()));
+
+        // トータル件数及び金額をレスポンスへ設定
+        // トータル売上件数
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.GINREN_TOTAL_SALES_COUNT,
+            String.valueOf(getTotalSaleCountGinren()));
+        // トータル売上金額
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.GINREN_TOTAL_SALES_AMOUNT,
+            String.valueOf(getTotalSaleAmountGinren()));
+        // トータル取消件数
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.GINREN_TOTAL_CANCEL_COUNT,
+            String.valueOf(getTotalCancelCountGinren()));
+        // トータル取消金額
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.GINREN_TOTAL_CANCEL_AMOUNT,
+            String.valueOf(getTotalCancelAmountGinren()));
+
+    }
+
+    /**<p>
+     * レスポンスの初期値を設定する（銀聯）。
+     * </p>
+     *
+     * @param paymentResponse 決済共通レスポンス
+     * @param keyNumber キー名インクリメント数
+     */
+    private void setDefaultParamGinren(PaymentResponse paymentResponse, int keyNumber) {
+        // 売上件数：0件
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.GINREN_SALES_COUNT_PREFIX, keyNumber, INIT_VALUE);
+        // 売上金額：0円
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.GINREN_SALES_AMOUNT_PREFIX, keyNumber, INIT_VALUE);
+        // 売上取消件数：0件
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.GINREN_CANCEL_COUNT_PREFIX, keyNumber, INIT_VALUE);
+        // 売上取消金額：0円
+        paymentResponse.putValue(
+            PaymentResponse.Keys.DealOut2.GINREN_CANCEL_AMOUNT_PREFIX, keyNumber, INIT_VALUE);
+    }
+
+    /**<p>
+     * 集計結果の挿入。
+     * </p>
+     * @param paymentRequest 決済共通リクエスト
+     * @param paymentResponse 決済共通レスポンス
+     * @param result 集計結果
+     * @throws PaymentException 決済サービス例外
+     *
+     */
+    private PaymentResponse insertSummaryResult(PaymentRequest paymentRequest, PaymentResponse paymentResponse,
+        Map<String, List<SummaryDateDto>> result)
+        throws PaymentException {
+
+        try {
+            logger.info("集計-クレジット：端末日計情報登録 開始");
+            // DBトランザクションの開始
+            beginTenantTransaction();
+
+            // 端末日計の登録
+            logger.info("集計-クレジット：端末日計の登録");
+            TerminalDailyEntity terminalDailyEntity = insertTerminalDaily(paymentRequest);
+
+            // 端末日計明細の登録
+            logger.info("集計-クレジット：端末日計明細の登録");
+            Map<Integer, TerminalDailyDetailEntity> entityMap = insertTerminalDailyDetail(terminalDailyEntity);
+
+            // 集計結果が存在する場合、端末日計明細_カード会社を登録する
+            if (MapUtils.isNotEmpty(result)) {
+
+                Map<String, TerminalDailyDetailCardEntity> insertDate = new LinkedHashMap<>();
+                // 集計結果から端末日計明細_カード会社エンティティの形式に変換
+                // クレジット
+                List<SummaryDateDto> creditList = result.get(PaymentWay.CREDIT.getCode());
+                if (CollectionUtils.isNotEmpty(creditList)) {
+                    insertDate = listDataCleansing(insertDate, creditList, entityMap);
+                }
+                // 銀聯
+                List<SummaryDateDto> ginrenList = result.get(PaymentWay.GINREN.getCode());
+                if (CollectionUtils.isNotEmpty(ginrenList)) {
+                    insertDate = listDataCleansing(insertDate, ginrenList, entityMap);
+                }
+
+                // 端末日計明細_カード会社の登録
+                logger.info("集計-クレジット：端末日計明細_カード会社の登録");
+                insertTerminalDailyDetailCard(insertDate);
+            }
+
+            // DBトランザクションの終了
+            commitTenantTransaction();
+            logger.info("集計-クレジット：端末日計情報登録 終了");
+        } catch (HibernateException e) {
+            // ロールバック
+            rollbackTenantTransaction();
+
+            // ログと決済共通レスポンスにDBエラーを設定
+            String errorCd = PaymentErrorCode.DealOut.ERR_DAILY_TOTAL_DB_ERROR;
+            logger.log(errorCd, e);
+            paymentResponse.putValue(PaymentResponse.Keys.DealOut2.IDENTIFICATIONCODE, errorCd);
+
+            // 集計結果を返却
+            return paymentResponse;
+        }
+
+        // 結果コードに「正常」を設定し、レスポンスを返却
+        paymentResponse.putValue(PaymentResponse.Keys.DealOut2.IDENTIFICATIONCODE, RESULT_CODE_SUCCESS);
+        return paymentResponse;
+    }
+
+    /**<p>
+     * 端末日計の登録。
+     * </p>
+     *
+     * @param paymentRequest 決裁共通リクエスト
+     */
+    private TerminalDailyEntity insertTerminalDaily(PaymentRequest paymentRequest) {
+        TerminalDailyEntity terminalDailyEntity = new TerminalDailyEntity();
+        TerminalDailyDao terminalDailyDao = new TerminalDailyDao(getTenantSession());
+        // システム日付を取得
+        Date now = DateUtility.getCurrentDate();
+        // 端末UID
+        terminalDailyEntity.setTerminalEntity(getTerminalEntity());
+        // 集計日時
+        terminalDailyEntity.setSummaryDate(DateUtility.convertYYYYMMDDHHMMSSToDate(
+            paymentRequest.getValue(Keys.Secret.RECEPTION_DATE)));
+        // 開始日時
+        terminalDailyEntity.setStartDate(DateUtility.convertYYYYMMDDHHMMSSToDate(
+            paymentRequest.getValue(Keys.DealOut.DAILY_ACCOUNT_START_DATE)));
+        // 終了日時
+        terminalDailyEntity.setEndDate(DateUtility.convertYYYYMMDDHHMMSSToDate(getSummaryEndDate()));
+        // 決済種別UID
+        terminalDailyEntity.setPaymentTypeUid(PaymentType.CREDIT.getUid());
+        // 登録日時
+        terminalDailyEntity.setRegisteredDate(now);
+
+        // 端末日計の挿入
+        terminalDailyDao.insert(terminalDailyEntity);
+
+        return terminalDailyEntity;
+    }
+
+    /**<p>
+     * 端末日計明細の登録。
+     * </p>
+     *
+     * @param terminalDailyEntity 端末日計エンティティ
+     * @return 端末日計明細マップ
+     */
+    private Map<Integer, TerminalDailyDetailEntity> insertTerminalDailyDetail(TerminalDailyEntity terminalDailyEntity) {
+
+        // 操作種別をキーとした端末日計明細マップ
+        Map<Integer, TerminalDailyDetailEntity> entityMap = new LinkedHashMap<>();
+
+        // 端末日計明細の登録_売上（クレジット）
+        TerminalDailyDetailEntity saleTerminalDailyDetailEntity =
+            insertTerminalDailyDetail(terminalDailyEntity, getTotalSaleCountCredit(),
+                getTotalSaleAmountCredit(), TerminalDailyType.CAPTURE.getUid(), PaymentWay.CREDIT.getUid());
+        entityMap.put(TerminalDailyType.CAPTURE.getUid() + PaymentWay.CREDIT.getUid(),
+            saleTerminalDailyDetailEntity);
+
+        // 端末日計明細の登録_取消（クレジット）
+        TerminalDailyDetailEntity cancelTerminalDailyDetailEntity =
+            insertTerminalDailyDetail(terminalDailyEntity, getTotalSaleCancelCountCredit(),
+                getTotalSaleCancelAmountCredit(), TerminalDailyType.REVOKE.getUid(), PaymentWay.CREDIT.getUid());
+        entityMap.put(TerminalDailyType.REVOKE.getUid() + PaymentWay.CREDIT.getUid(),
+            cancelTerminalDailyDetailEntity);
+
+        // 端末日計明細の登録_返品（クレジット）
+        TerminalDailyDetailEntity returnTerminalDailyDetailEntity =
+            insertTerminalDailyDetail(terminalDailyEntity, getTotalReturnCountCredit(),
+                getTotalReturnAmountCredit(), TerminalDailyType.RETURN.getUid(), PaymentWay.CREDIT.getUid());
+        entityMap.put(TerminalDailyType.RETURN.getUid() + PaymentWay.CREDIT.getUid(),
+            returnTerminalDailyDetailEntity);
+
+        // 端末日計明細の登録_承認後売上（クレジット）
+        TerminalDailyDetailEntity approveCaptureTerminalDailyDetailEntity =
+            insertTerminalDailyDetail(terminalDailyEntity, getTotalVoiceSaleCountCredit(),
+                getTotalVoiceSaleAmountCredit(), TerminalDailyType.APPROVE_CAPTURE.getUid(),
+                PaymentWay.CREDIT.getUid());
+        entityMap.put(TerminalDailyType.APPROVE_CAPTURE.getUid() + PaymentWay.CREDIT.getUid(),
+            approveCaptureTerminalDailyDetailEntity);
+
+        // 端末日計明細の登録_売上（銀聯）
+        TerminalDailyDetailEntity saleGinrenTerminalDailyDetailEntity =
+            insertTerminalDailyDetail(terminalDailyEntity, getTotalSaleCountGinren(),
+                getTotalSaleAmountGinren(), TerminalDailyType.CAPTURE.getUid(), PaymentWay.GINREN.getUid());
+        entityMap.put(TerminalDailyType.CAPTURE.getUid() + PaymentWay.GINREN.getUid(),
+            saleGinrenTerminalDailyDetailEntity);
+
+        // 端末日計明細の登録_取消（銀聯）
+        TerminalDailyDetailEntity cancelGinrenTerminalDailyDetailEntity =
+            insertTerminalDailyDetail(terminalDailyEntity, getTotalCancelCountGinren(),
+                getTotalCancelAmountGinren(), TerminalDailyType.REVOKE.getUid(), PaymentWay.GINREN.getUid());
+        entityMap.put(TerminalDailyType.REVOKE.getUid() + PaymentWay.GINREN.getUid(),
+            cancelGinrenTerminalDailyDetailEntity);
+
+        return entityMap;
+    }
+
+    /**<p>
+     * 端末日計明細の登録。
+     * </p>
+     *
+     * @param terminalDailyEntity 端末日計エンティティ
+     * @param totalCount トータル件数
+     * @param totalAmount トータル金額
+     * @param terminalDailyType 端末日計種別
+     * @param paymentWay 決済手段
+     */
+    private TerminalDailyDetailEntity insertTerminalDailyDetail(TerminalDailyEntity terminalDailyEntity,
+        int totalCount, BigDecimal totalAmount, int terminalDailyType, int paymentWay) {
+        TerminalDailyDetailEntity terminalDailyDetailEntity = new TerminalDailyDetailEntity();
+        TerminalDailyDetailDao terminalDailyDetailDao = new TerminalDailyDetailDao(getTenantSession());
+
+        // 件数合計
+        terminalDailyDetailEntity.setCount(totalCount);
+        // 金額合計
+        terminalDailyDetailEntity.setAmount(totalAmount.longValue());
+        // 端末日計種別
+        terminalDailyDetailEntity.setTerminalDailyTypeUid(terminalDailyType);
+        // 端末日計UID
+        terminalDailyDetailEntity.setTerminalDailyEntity(terminalDailyEntity);
+        // 決済手段UID
+        terminalDailyDetailEntity.setPaymentWayUid(paymentWay);
+
+        // 登録
+        terminalDailyDetailDao.insert(terminalDailyDetailEntity);
+
+        return terminalDailyDetailEntity;
+    }
+
+    /**<p>
+     * 端末日計明細_カード会社 エンティティの作成。
+     * </p>
+     *
+     * @param map 端末日計明細_カード会社 エンティティマップ
+     * @param list 集計データ（クレジットor銀聯）
+     * @param entityMap 端末日計明細 エンティティマップ
+     * @return 端末日計明細_カード会社 エンティティマップ
+     */
+    private Map<String, TerminalDailyDetailCardEntity> listDataCleansing(Map<String, TerminalDailyDetailCardEntity> map,
+        List<SummaryDateDto> list,
+        Map<Integer, TerminalDailyDetailEntity> entityMap) {
+
+        // 集計結果をループさせてEntityに詰める
+        for (SummaryDateDto summary : list) {
+
+            // リストから必要な項目を取得
+            // 操作種別
+            int operateType = summary.getOperatetypeuid();
+            // 決済手段
+            int paymentWay = summary.getPaymentwayuid();
+            // KID
+            String kid = String.valueOf(summary.getKid());
+            // 合計件数
+            int count = summary.getCount().intValue();
+            // 確定取引金額合計
+            BigDecimal fixedAmount = summary.getSumfixeddealamount();
+            // 元取引金額合計
+            BigDecimal originalAmount = summary.getSumoriginaldealamount();
+
+            // カード会社UID
+            long cardCompany = summary.getCreditcardcouid().longValue();
+
+            // 操作種別を端末日計種別に変換
+            int terminalDailyType = 0;
+            if (OperateType.CREDIT_CAPTURE.getUid() == operateType
+                || OperateType.CREDIT_AUTHORI_ADVICE_DEAL_APPROVE.getUid() == operateType
+                || OperateType.CREDIT_GATHERING.getUid() == operateType) {
+                // クレジット_売上、クレジット_オーソリアドバイス (取引承認)、銀聯_売上(ギャザリングの場合
+
+                // 端末日計種別：売上
+                terminalDailyType = TerminalDailyType.CAPTURE.getUid();
+            } else if (OperateType.CREDIT_CAPTURE_CANCEL.getUid() == operateType
+                || OperateType.CREDIT_GATHERING_CANCEL.getUid() == operateType)  {
+                // クレジット_売上取消、銀聯_取消(ギャザリング)の場合
+
+                // 端末日計種別：取消
+                terminalDailyType = TerminalDailyType.REVOKE.getUid();
+            } else if (OperateType.CREDIT_CAPTURE_RETURN.getUid() == operateType) {
+                // クレジット_返品の場合
+
+                // 端末日計種別：返品
+                terminalDailyType = TerminalDailyType.RETURN.getUid();
+            } else if (OperateType.CREDIT_APPROVE_CAPTURE.getUid() == operateType)  {
+                // クレジット_承認後売上の場合
+
+                // 端末日計種別：承認後売上
+                terminalDailyType = TerminalDailyType.APPROVE_CAPTURE.getUid();
+            }
+
+            // KID+端末日計種別+決済手段のキーを生成
+            String kidTerminalDailyTypeKey = kid + String.valueOf(terminalDailyType) + String.valueOf(paymentWay);
+            if (map.containsKey(kidTerminalDailyTypeKey)) {
+                // 端末日計種別：売上に件数、金額をまとめる場合
+
+                // 端末日計種別：売上のEntityを取得
+                TerminalDailyDetailCardEntity entity = map.get(kidTerminalDailyTypeKey);
+
+                // Entity に加算
+                if (fixedAmount == null) {
+                    // 確定取引金額がnullの場合は元取引の操作の為、元取引金額をセット
+                    entity.setAmount(entity.getAmount() + originalAmount.longValue());
+                } else {
+                    // 確定取引金額をセット
+                    entity.setAmount(entity.getAmount() + fixedAmount.longValue());
+                }
+                entity.setCount(entity.getCount() + count);
+
+            } else {
+                // 最後に登録するEnitityの生成
+                TerminalDailyDetailCardEntity entity = new TerminalDailyDetailCardEntity();
+
+                // 親のカード会社を取得
+                CreditCardCompanyDao dao = new CreditCardCompanyDao(getTenantSession());
+                CreditCardCoEntity creditCardCoEntity = dao.get(CreditCardCoEntity.class,
+                    cardCompany);
+
+                // Entityに設定
+                // 件数合計
+                entity.setCount(count);
+                // 金額合計
+                if (fixedAmount == null) {
+                    // 確定取引金額がnullの場合は元取引の操作の為、元取引金額をセット
+                    entity.setAmount(entity.getAmount() + originalAmount.longValue());
+                } else {
+                    // 確定取引金額をセット
+                    entity.setAmount(entity.getAmount() + fixedAmount.longValue());
+                }
+                // カード会社UID
+                entity.setCreditCardCoEntity(creditCardCoEntity);
+                // 端末日計明細UID
+                entity.setTerminalDailyDetailEntity(entityMap.get(terminalDailyType + paymentWay));
+
+                // マップに設定
+                map.put(kidTerminalDailyTypeKey, entity);
+            }
+        }
+        return map;
+    }
+
+    /**<p>
+     * 端末日計明細_カード会社の登録。
+     * </p>
+     *
+     * @param insertInfo 登録情報
+     */
+    private void insertTerminalDailyDetailCard(Map<String, TerminalDailyDetailCardEntity> insertInfo) {
+
+        for (TerminalDailyDetailCardEntity entity : insertInfo.values()) {
+            // 登録
+            TerminalDailyDetailCardDao terminalDailyDetailCardDao = new TerminalDailyDetailCardDao(getTenantSession());
+            terminalDailyDetailCardDao.insert(entity);
+        }
+    }
+
+    @Override
+    protected void findTerminalByTerminalId(String terminalId) throws PaymentException {
+        // 端末情報取得（有効性チェックはソケットで確認済みの為、未チェック）
+        TerminalDao dao = new TerminalDao(getCommonSession());
+        logger.info("集計-クレジット：端末情報の取得: terminalId=" + terminalId);
+        Object[] result = dao.findTerminalByTerminalIdSummary(terminalId);
+        logger.info("集計-クレジット：端末情報の取得終了");
+        if (ArrayUtils.isEmpty(result)) {
+            throw new PaymentException(PaymentErrorCode.DealOut.ERR_DAILY_TOTAL_DB_ERROR);
+        }
+        setTerminalEntity((TerminalEntity) result[0]);
+        setClientCompanyEntity((ClientCompanyEntity) result[1]);
+    }
+
+    /**<p>リクエストパラメータの入力チェック。</p>
+     *
+     * @param paymentRequest 決済共通リクエスト
+     * @param paymentResponse 決済共通レスポンス
+     * @throws PaymentException 決済サービス例外
+     * @return エラーコード
+     */
+    private String validateParam(PaymentRequest paymentRequest) throws PaymentException {
+        // 決裁共通リクエストの入力チェック
+
+        // 日計開始日時(FROM)
+        String dailyFromStartDate = paymentRequest.getValue(Keys.DealOut.DAILY_ACCOUNT_START_DATE);
+        // 日計終了日時(TO)
+        String dailyToFinalDate = paymentRequest.getValue(Keys.DealOut.DAILY_ACCOUNT_FINAL_DATE);
+        // 処理方法
+        String procMethod = paymentRequest.getValue(Keys.DealOut.PROC_METHOD);
+        // GW受付日時
+        String receptionDate = paymentRequest.getValue(Keys.Secret.RECEPTION_DATE);
+
+        // 必須チェック
+        // [日計開始日時(FROM)]が未入力の場合
+        if (StringUtils.isEmpty(dailyFromStartDate)) {
+            return PaymentErrorCode.DealOut.ERR_SUMMARY_CREDIR_SUMMARY_START_DATE_EMPTY;
+        }
+
+        // [処理方法]が未入力の場合
+        if (StringUtils.isEmpty(procMethod)) {
+            return PaymentErrorCode.DealOut.ERR_SUMMARY_CREDIR_PROC_METHOD_EMPTY;
+        }
+
+        // 正確性チェック
+        // [日計開始日時(FROM)] のフォーマットがYYYYMMDDhhmmss以外の場合
+        if (!PaymentValidators.DealOut.DAILYTOTALSTARTDATE.validate(dailyFromStartDate)) {
+            return PaymentErrorCode.DealOut.ERR_SUMMARY_CREDIR_SUMMARY_START_DATE_TYPE;
+        }
+
+        Timestamp from = TimestampFormatter.formattedString(dailyFromStartDate, "yyyyMMddHHmmss");
+        Timestamp reception = TimestampFormatter.formattedString(receptionDate, "yyyyMMddHHmmss");
+        if (StringUtils.isNotEmpty(dailyToFinalDate)) {
+            // [日計終了日時(TO)]がある場合
+            Timestamp to = TimestampFormatter.formattedString(dailyToFinalDate, "yyyyMMddHHmmss");
+
+            // [日計終了日時(TO)] のフォーマットがYYYYMMDDhhmmss以外の場合
+            if (!PaymentValidators.DealOut.DAILYTOTALENDDATE.validate(dailyToFinalDate)) {
+                return PaymentErrorCode.DealOut.ERR_SUMMARY_CREDIR_SUMMARY_END_DATE_TYPE;
+            }
+
+            // [日計開始日時(FROM)] > [日計終了日時(TO)] の場合
+            long diff = TimestampValidator.diff(from, to);
+            if (0 < diff) {
+                return PaymentErrorCode.DealOut.ERR_SUMMARY_CREDIR_PERIOD_TYPE;
+            }
+
+        } else {
+            // [日計終了日時(TO)]が無い場合
+
+            // [日計開始日時(FROM)] > {GW受付日時}の場合
+            long diff = TimestampValidator.diff(from, reception);
+            if (0 < diff) {
+                return PaymentErrorCode.DealOut.ERR_SUMMARY_CREDIR_PERIOD_GW_TYPE;
+            }
+        }
+
+        // [処理方法]が”中間計”または”日計”以外の場合
+        if (!PaymentValidators.DealOut.PROCMETHOD.validate(procMethod)) {
+            return PaymentErrorCode.DealOut.ERR_SUMMARY_CREDIR_PROC_METHOD_LENGTH;
+        }
+
+        // エラーなし
+        return "";
+    }
+
+    /**
+     * 端末エンティティ.を取得します。
+     * @return 端末エンティティ.
+     */
+    private TerminalEntity getTerminalEntity() {
+        return terminalEntity;
+    }
+
+    /**
+     * 端末エンティティ.を設定します。
+     * @param terminalEntity 端末エンティティ.
+     */
+    private void setTerminalEntity(TerminalEntity terminalEntity) {
+        this.terminalEntity = terminalEntity;
+    }
+
+    /**
+     * 契約企業エンティティ.を取得します。
+     * @return 契約企業エンティティ.
+     */
+    private ClientCompanyEntity getClientCompanyEntity() {
+        return clientCompanyEntity;
+    }
+
+    /**
+     * 契約企業エンティティ.を設定します。
+     * @param clientCompanyEntity 契約企業エンティティ.
+     */
+    private void setClientCompanyEntity(ClientCompanyEntity clientCompanyEntity) {
+        this.clientCompanyEntity = clientCompanyEntity;
+    }
+
+    /**
+     * 日計終了日時.を取得します。
+     * @return 日計終了日時.
+     */
+    private String getSummaryEndDate() {
+        return summaryEndDate;
+    }
+
+    /**
+     * 日計終了日時.を設定します。
+     * @param summaryEndDate 日計終了日時.
+     */
+    private void setSummaryEndDate(String summaryEndDate) {
+        this.summaryEndDate = summaryEndDate;
+    }
+
+    /**
+     * 売上件数.を取得します。
+     * @return 売上件数.
+     */
+    private int getSaleCountCredit() {
+        return saleCountCredit;
+    }
+
+    /**
+     * 売上件数.を設定します。
+     * @param saleCountCredit 売上件数.
+     */
+    private void setSaleCountCredit(int saleCountCredit) throws PaymentException {
+        this.saleCountCredit = saleCountCredit;
+    }
+
+    /**
+     * 売上金額.を取得します。
+     * @return 売上金額.
+     */
+    private BigDecimal getSaleAmountCredit() {
+        return saleAmountCredit;
+    }
+
+    /**
+     * 売上金額.を設定します。
+     * @param saleAmountCredit 売上金額.
+     */
+    private void setSaleAmountCredit(BigDecimal saleAmountCredit) throws PaymentException {
+        this.saleAmountCredit = saleAmountCredit;
+    }
+
+    /**
+     * トータル売上件数(クレジット).を取得します。
+     * @return トータル売上件数(クレジット).
+     */
+    private int getTotalSaleCountCredit() {
+        return totalSaleCountCredit;
+    }
+
+    /**
+     * トータル売上件数(クレジット).を設定します。
+     * @param totalSaleCountCredit トータル売上件数(クレジット).
+     */
+    private void setTotalSaleCountCredit(int totalSaleCountCredit) {
+        this.totalSaleCountCredit = totalSaleCountCredit;
+    }
+
+    /**
+     * トータル売上金額(クレジット).を取得します。
+     * @return トータル売上金額(クレジット).
+     */
+    private BigDecimal getTotalSaleAmountCredit() {
+        return totalSaleAmountCredit;
+    }
+
+    /**
+     * トータル売上金額(クレジット).を設定します。
+     * @param totalSaleAmountCredit トータル売上金額(クレジット).
+     */
+    private void setTotalSaleAmountCredit(BigDecimal totalSaleAmountCredit) {
+        this.totalSaleAmountCredit = totalSaleAmountCredit;
+    }
+
+    /**
+     * トータル売上取消件数(クレジット).を取得します。
+     * @return トータル売上取消件数(クレジット).
+     */
+    private int getTotalSaleCancelCountCredit() {
+        return totalSaleCancelCountCredit;
+    }
+
+    /**
+     * トータル売上取消件数(クレジット).を設定します。
+     * @param totalSaleCancelCountCredit トータル売上取消件数(クレジット).
+     */
+    private void setTotalSaleCancelCountCredit(int totalSaleCancelCountCredit) {
+        this.totalSaleCancelCountCredit = totalSaleCancelCountCredit;
+    }
+
+    /**
+     * トータル売上取消金額(クレジット).を取得します。
+     * @return トータル売上取消金額(クレジット).
+     */
+    private BigDecimal getTotalSaleCancelAmountCredit() {
+        return totalSaleCancelAmountCredit;
+    }
+
+    /**
+     * トータル売上取消金額(クレジット).を設定します。
+     * @param totalSaleCancelAmountCredit トータル売上取消金額(クレジット).
+     */
+    private void setTotalSaleCancelAmountCredit(BigDecimal totalSaleCancelAmountCredit) {
+        this.totalSaleCancelAmountCredit = totalSaleCancelAmountCredit;
+    }
+
+    /**
+     * トータル返品件数(クレジット).を取得します。
+     * @return トータル返品件数(クレジット).
+     */
+    private int getTotalReturnCountCredit() {
+        return totalReturnCountCredit;
+    }
+
+    /**
+     * トータル返品件数(クレジット).を設定します。
+     * @param totalReturnCountCredit トータル返品件数(クレジット).
+     */
+    private void setTotalReturnCountCredit(int totalReturnCountCredit) {
+        this.totalReturnCountCredit = totalReturnCountCredit;
+    }
+
+    /**
+     * トータル返品金額(クレジット).を取得します。
+     * @return トータル返品金額(クレジット).
+     */
+    private BigDecimal getTotalReturnAmountCredit() {
+        return totalReturnAmountCredit;
+    }
+
+    /**
+     * トータル返品金額(クレジット).を設定します。
+     * @param totalReturnAmountCredit トータル返品金額(クレジット).
+     */
+    private void setTotalReturnAmountCredit(BigDecimal totalReturnAmountCredit) {
+        this.totalReturnAmountCredit = totalReturnAmountCredit;
+    }
+
+    /**
+     * トータル承認後売上件数(クレジット).を取得します。
+     * @return トータル承認後売上件数(クレジット).
+     */
+    private int getTotalVoiceSaleCountCredit() {
+        return totalVoiceSaleCountCredit;
+    }
+
+    /**
+     * トータル承認後売上件数(クレジット).を設定します。
+     * @param totalVoiceSaleCountCredit トータル承認後売上件数(クレジット).
+     */
+    private void setTotalVoiceSaleCountCredit(int totalVoiceSaleCountCredit) {
+        this.totalVoiceSaleCountCredit = totalVoiceSaleCountCredit;
+    }
+
+    /**
+     * トータル承認後売上金額(クレジット).を取得します。
+     * @return トータル承認後売上金額(クレジット).
+     */
+    private BigDecimal getTotalVoiceSaleAmountCredit() {
+        return totalVoiceSaleAmountCredit;
+    }
+
+    /**
+     * トータル承認後売上金額(クレジット).を設定します。
+     * @param totalVoiceSaleAmountCredit トータル承認後売上金額(クレジット).
+     */
+    private void setTotalVoiceSaleAmountCredit(BigDecimal totalVoiceSaleAmountCredit) {
+        this.totalVoiceSaleAmountCredit = totalVoiceSaleAmountCredit;
+    }
+
+    /**
+     * トータル売上件数(銀聯).を取得します。
+     * @return トータル売上件数(銀聯).
+     */
+    private int getTotalSaleCountGinren() {
+        return totalSaleCountGinren;
+    }
+
+    /**
+     * トータル売上件数(銀聯).を設定します。
+     * @param totalSaleCountGinren トータル売上件数(銀聯).
+     */
+    private void setTotalSaleCountGinren(int totalSaleCountGinren) {
+        this.totalSaleCountGinren = totalSaleCountGinren;
+    }
+
+    /**
+     * トータル売上金額(銀聯).を取得します。
+     * @return トータル売上金額(銀聯).
+     */
+    private BigDecimal getTotalSaleAmountGinren() {
+        return totalSaleAmountGinren;
+    }
+
+    /**
+     * トータル売上金額(銀聯).を設定します。
+     * @param totalSaleAmountGinren トータル売上金額(銀聯).
+     */
+    private void setTotalSaleAmountGinren(BigDecimal totalSaleAmountGinren) {
+        this.totalSaleAmountGinren = totalSaleAmountGinren;
+    }
+
+    /**
+     * トータル取消件数(銀聯).を取得します。
+     * @return トータル取消件数(銀聯).
+     */
+    private int getTotalCancelCountGinren() {
+        return totalCancelCountGinren;
+    }
+
+    /**
+     * トータル取消件数(銀聯).を設定します。
+     * @param totalCancelCountGinren トータル取消件数(銀聯).
+     */
+    private void setTotalCancelCountGinren(int totalCancelCountGinren) {
+        this.totalCancelCountGinren = totalCancelCountGinren;
+    }
+
+    /**
+     * トータル取消金額(銀聯).を取得します。
+     * @return トータル取消金額(銀聯).
+     */
+    private BigDecimal getTotalCancelAmountGinren() {
+        return totalCancelAmountGinren;
+    }
+
+    /**
+     * トータル取消金額(銀聯).を設定します。
+     * @param totalCancelAmountGinren トータル取消金額(銀聯).
+     */
+    private void setTotalCancelAmountGinren(BigDecimal totalCancelAmountGinren) {
+        this.totalCancelAmountGinren = totalCancelAmountGinren;
+    }
+
+}
+
+
 package jp.co.dnp.pssgw.payment.gw.service.paylogic.credit.impl;
 
 import java.util.Date;
