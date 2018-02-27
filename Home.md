@@ -1,3 +1,186 @@
+package jp.co.toshiba.cs;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import javax.servlet.ServletContext;
+import javax.servlet.ServletException;
+import javax.servlet.annotation.MultipartConfig;
+import javax.servlet.annotation.WebServlet;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.Part;
+
+@WebServlet("/upload")
+@MultipartConfig(location = "C:/workspase/ecrmFile/CS/temp/", fileSizeThreshold = 1024 * 1024, maxFileSize = 1024 * 1024 * 1000, maxRequestSize = 1024 * 1024 * 1000 * 5)
+public class UploadReceiveServlet extends HttpServlet {
+	private static final long serialVersionUID = 1L;
+
+	@Override
+	protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+		String file = "";
+		long size = 0;
+
+		ServletContext con = getServletContext();
+		String tempPath = con.getInitParameter("tempPath");
+		String commondPath = con.getInitParameter("commondPath");
+
+		for (Part part : request.getParts()) {
+			file = getFilename(part);
+			if(file == null) {
+				continue;
+			}
+			size = part.getSize();
+			part.write(file);
+			request.setAttribute("fileName", file);
+			createZip(file, request.getParameter("CountFileSeq"), tempPath);
+
+//			String commandS = commondPath + "eCRM_CREATE_NETWORK_DRIVE.bat"
+//					+ " \"0003\""
+//					+ " \"1\"";
+
+			String command = commondPath + "eCRM_FILE_UPLOAD.bat"
+					+ " \"" + request.getParameter("Seq") + "\""
+					+ " \"" + request.getParameter("BuildingId") + "\""
+					+ " \"" + request.getParameter("CountFileSeq") + ".zip" + "\""
+					+ " \"" + tempPath + "\""
+					+ " 90";
+
+//			String commandE = commondPath + "eCRM_DELETE_NETWORK_DRIVE.bat"
+//					+ " 90";
+			/*
+			try {
+
+				Process process = new ProcessBuilder(commandS).start();
+				int i = process.waitFor();
+				InputStream in = process.getInputStream();
+				printInputStream(in);
+				//Runtime.getRuntime().exec(commandS);
+				//Runtime.getRuntime().exec(command);
+				//Runtime.getRuntime().exec(commandE);
+				// int r;
+				// try {
+				// r = p.waitFor();
+				// } catch (InterruptedException e) {
+				// // TODO 自動生成された catch ブロック
+				// e.printStackTrace();
+				// }
+
+			} catch (IOException e) {
+				System.out.println(e);
+
+			} catch (InterruptedException e) {
+				// TODO 自動生成された catch ブロック
+				e.printStackTrace();
+
+			}
+			*/
+			try {
+
+        		Runtime r = Runtime.getRuntime();
+
+//				Process process = new ProcessBuilder(commandS).start();
+//				process = r.exec(commandS);
+//				printInputStream(process.getInputStream());
+//				process.waitFor();
+
+				Process process2 = new ProcessBuilder(command).start();
+				process2 = r.exec(command);
+				printInputStream(process2.getInputStream());
+				process2.waitFor();
+
+//				r.exec(commandE);
+			} catch (Exception e) {
+				// TODO 自動生成された catch ブロック
+				e.printStackTrace();
+			}
+		}
+		String responseJson = "{\"name\" : \"" + file + "\",\"size\" : \"" + size + "\"}";
+		response.setContentType("application/json;charset=UTF-8");
+		// ドメイン許可設定
+		response.setHeader("Access-Control-Allow-Origin", "*");
+		PrintWriter out = response.getWriter();
+		out.print(responseJson);
+	}
+
+	@Override
+	protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+		doPost(request, response);
+		// response.setHeader("Access-Control-Allow-Origin", "*");
+	}
+
+	private String getFilename(Part part) {
+		for (String cd : part.getHeader("Content-Disposition").split(";")) {
+			if (cd.trim().startsWith("filename")) {
+				return cd.substring(cd.indexOf('=') + 1).trim().replace("\"", "");
+			}
+		}
+		return null;
+	}
+
+	private void createZip(String filename, String fileSeq, String path) {
+
+		File file = new File(path + filename);
+		ZipOutputStream zos = null;
+		try {
+			zos = new ZipOutputStream(new BufferedOutputStream(
+					new FileOutputStream(new File(path + fileSeq + ".zip"))));
+			createZip(zos, file);
+			file.delete();
+		} catch (IOException e) {
+			e.printStackTrace();
+		} finally {
+			// IOUtils.closeQuietly(zos);
+			try {
+				zos.close();
+			} catch (IOException e) {
+			}
+		}
+	}
+
+	private void createZip(ZipOutputStream zos, File file) throws IOException {
+		byte[] buf = new byte[1024];
+		InputStream is = null;
+		try {
+			ZipEntry entry = new ZipEntry(file.getName());
+			zos.putNextEntry(entry);
+			is = new BufferedInputStream(new FileInputStream(file));
+			int len = 0;
+			while ((len = is.read(buf)) != -1) {
+				zos.write(buf, 0, len);
+			}
+		} finally {
+			// IOUtils.closeQuietly(is);
+			is.close();
+		}
+	}
+	public static void printInputStream(InputStream is) throws IOException {
+		BufferedReader br = new BufferedReader(new InputStreamReader(is));
+		try {
+			for (;;) {
+				String line = br.readLine();
+				if (line == null) break;
+				System.out.println(line);
+			}
+		} finally {
+			br.close();
+		}
+	}
+}
+
+
+
 upload.html
 <!DOCTYPE html>
 <html lang="en">
