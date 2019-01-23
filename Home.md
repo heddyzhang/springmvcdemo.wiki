@@ -56,7 +56,7 @@ https://my.oschina.net/junn/blog/207275
         if ("1".equals(dateilHeader.getQuarterDispFlg())) {
         	for (i = DATA_START_COL; i < col - 1; i++) {
         		
-                // 対象列の年月を取得
+                // 対象列のタイトル年月を取得
                 Cell cellYm = PoiUtil.getCell(sheet, ymStartRow, colIdx);
                 String strYm = (String)(PoiUtil.getCellValue(cellYm));
                 // 4半期合計(Ｑ)もしくは期合計の場合
