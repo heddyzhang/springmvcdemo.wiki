@@ -45,25 +45,4 @@ pass：9YyrjdJq
 　qaz12345
 https://my.oschina.net/junn/blog/207275
 
-    private int createiLossHoseiKanbai(Sheet sheet, String nengetsu, int col) throws Exception {
-		
-        Cell lossStartRowCell = getLossStartRowCell(sheet);
-        int lossHoseiRowId = lossStartRowCell.getRow().getRowNum();
-
-		String strFormula = "SUM(" + PoiUtil.getCellReferenceStr(DATA_START_COL, DATA_START_COL) + ":"
-				+ PoiUtil.getCellReferenceStr(DATA_START_COL, col - 1) + ")";
-	    // 四半期表示フラグが１の場合
-        if ("1".equals(dateilHeader.getQuarterDispFlg())) {
-        	for (i = DATA_START_COL; i < col - 1; i++) {
-        		
-                // 対象列のタイトル年月を取得
-                Cell cellYm = PoiUtil.getCell(sheet, ymStartRow, colIdx);
-                String strYm = (String)(PoiUtil.getCellValue(cellYm));
-                // 4半期合計(Ｑ)もしくは期合計の場合
-                if ("Q".equals(strYm.substring(strYm.length()-1) ) || "期".equals(strYm.substring(strYm.length()-1))) {
-        			strSum = strSum - PoiUtil.getCellReferenceStr(lossHoseiRowId, i);
-        		}
-        		
-    		}
-        }
-    }
+http://172.16.30.71:10080/users/sign_in
