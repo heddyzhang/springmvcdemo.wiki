@@ -46,3 +46,5 @@ pass：9YyrjdJq
 https://my.oschina.net/junn/blog/207275
 
 http://172.16.30.71:10080/users/sign_in
+
+http://172.16.30.71:10080/es-promis/syuueki.git
