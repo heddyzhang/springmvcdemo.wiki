@@ -1,4 +1,11 @@
-    public void setJyuchuDataByYm(Sheet sheet, Map<String, Object> paramMap, int colIdx) {
+setJyuchuCurrencyCode                
+// 通貨コードをセット
+                cell = PoiUtil.getCell(sheet, wkRow, 3);
+                PoiUtil.setCellValue(cell, currencyCode);
+                // TODO 該当CELLの名称を設定（upload用）
+                PoiUtil.setCellName(sheet, "_" + currencyCode, wkRow, 3 );    
+
+public void setJyuchuDataByYm(Sheet sheet, Map<String, Object> paramMap, int colIdx) {
 
     	 int rowSpRateIdx;
     	 int rowSpKingakuIdx;
