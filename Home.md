@@ -1,30 +1,42 @@
-        if (syuuekiUtils.uriageYmCompare(s004Bean.getSyukeiYm()[i], syuuekiUtils.exeFormatYm(dateilHeader.getAnkenUriageEndDate())) == 0) {
+    public void setJyuchuDataByYm(Sheet sheet, Map<String, Object> paramMap, int colIdx) {
 
-        }
-<html>
+    	 int rowSpRateIdx;
+    	 int rowSpKingakuIdx;
+    	 int spTotalCell = 0;
+    	 String totalSpFormula;
+    	 
+    	 // 受注SP情報を取得
+    	 Map<String, Object> jyuchuSpData = downloadFacade.selectKnSogenkaTsuki(paramMap);
+    	 
+    	 for(int idx=0; idx < jyuchuCurrencyList.size(); idx++) {
 
-<head>
-    <script src="https://code.jquery.com/jquery-1.9.1.min.js"></script>
-    <script>
-    $( document ).ready(function() {
-        $("table tr.hidden > td").css("display", "none");
-    });
+             // 受注レート行番号を取得
+    		 rowSpRateIdx = headStartMap.get("jyuchuSpRate") + idx;
+             // 受注レートの内容を設定
+             PoiUtil.setCellValue(sheet, rowIdx, colIdx, jyuchuSpData.get("RATE"));
 
-    </script>
-</head>
-<body>
-<table>    
-	<tbody>
-    <tr class="hidden">
-        <td id="aichiHead" rowspan="3">愛知県</th><td>名古屋市</td><td>2200</td>
-    </tr>
-    <tr class="hidden">
-        <td>一宮市</td><td>300</td>
-    </tr>
-    <tr class="hidden">
-        <td >岡崎市</td><td >300</td>
-    </tr>
-    </tbody>
-</table>
-</body>
-</html>
+
+             // 受注SP行番号を取得
+             rowSpKingakuIdx = headStartMap.get("jyuchuSpKingaku") + idx + currencyList.size();
+             // 受注SP行の内容を設定
+             PoiUtil.setCellValue(sheet, rowIdx, colIdx, jyuchuSpData.get("SP"));
+
+             // 最初の何番目の場合
+             if (idx = 0) {
+            	 // 受注レート * 受注SP
+            	 totalSpFormula = PoiUtil.getCellReferenceStr(rowSpRateIdx, col) + "*" 
+            			 + PoiUtil.getCellReferenceStr(rowSpRateIdx, col);
+             // その以降の場合
+             } else {
+            	 totalSpformula = totalSpFormula + "+" + PoiUtil.getCellReferenceStr(rowSpRateIdx, col) + "*" 
+            			 + PoiUtil.getCellReferenceStr(rowSpRateIdx, col);
+             }    
+    	 }
+    	 
+    	 rowSpTotalIdx = headStartMap.get("jyuchuSpKingaku") + currencyList.size();
+         // 合計セールを取得
+         cell = PoiUtil.getCell(sheet, headStartMap.get("jyuchuSpKingaku") + currencyList.size(), col);
+         // 合計公式を設定
+         cell.setCellFormula("ROUND(" + totalSpformula + ",2");
+
+    }
