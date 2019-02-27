@@ -1,1 +1,1 @@
-e
+http://gungnir-odin.hatenablog.com/entry/20121218/1355841250
