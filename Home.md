@@ -1,6 +1,11 @@
 http://gungnir-odin.hatenablog.com/entry/20121218/1355841250
 https://t-shukujo.com/send_list_type_with_ajax/
+TODO form load 	onblur javascrit checkevent bind
+func_EventOnBlurNumber
 
+func_DoLoadProcess
+
+月間線量入力を不可 可設定　focus	
             	/**
             	 * 水晶体５年間実績小計
             	 * 当年度の場合、年間計画線量の累加、その以外の場合、年度実績小計
