@@ -7,3 +7,5 @@ https://manual.wingarc-support.com/manual/svf/api90/?pageId=p3638941
 
 C:\eco_kaikei\git\kaikei\eco.kaikei\eco.kaikei.front\src
 https://www.concretepage.com/spring/spring-mvc/spring-mvc-modelattribute-annotation-example
+ユーザ名：ten.cho@oracle.com
+    パスワードnew：Zhangt19801004
