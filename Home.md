@@ -9,3 +9,14 @@ C:\eco_kaikei\git\kaikei\eco.kaikei\eco.kaikei.front\src
 https://www.concretepage.com/spring/spring-mvc/spring-mvc-modelattribute-annotation-example
 ユーザ名：ten.cho@oracle.com
     パスワードnew：Zhangt19801004
+ 	＊ 自分の権限を委譲する
+	＊委譲された権限のメンバー保有スキル情報
+	--- 井上 正之 さんのメンバー保有スキル情報
+	--- 真下 敦朗 さんのメンバー保有スキル情報
+	--- 高橋 甲 さんのメンバー保有スキル情報
+	--- 嶋田 奈津子 さんのメンバー保有スキル情報
+	＊委譲された権限のメンバー保有資格情報
+	--- 井上 正之 さんのメンバー保有資格情報
+	--- 真下 敦朗 さんのメンバー保有資格情報
+	--- 高橋 甲 さんのメンバー保有資格情報
+	--- 嶋田 奈津子 さんのメンバー保有資格情報
